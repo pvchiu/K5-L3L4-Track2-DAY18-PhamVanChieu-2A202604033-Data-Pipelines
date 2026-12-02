@@ -187,7 +187,7 @@ def consume_batch_with_sink(
         6. Return number of processed messages.
     """
     processed = 0
-    next_offsets = {}
+    next_offsets: Dict[int, int] = {}
     write_shipment = sink.upsert_shipment if sink.mode == "merge" else sink.append_shipment
 
     for msg in broker.poll_ordered_by_lsn(topic, group_id):
@@ -210,6 +210,7 @@ def consume_batch_with_sink(
         if processed == crash_after_n:
             raise SimulatedCrashError(f"Simulated crash after {processed} messages")
 
+    # A crash above leaves every partition offset at its pre-batch position.
     for partition, next_offset in next_offsets.items():
         broker.commit_offset(topic, group_id, partition, next_offset)
     return processed
@@ -273,6 +274,7 @@ def run_crash_and_replay_proof(
 
     golden = run("merge")
     merge = run("merge", crash_after_n)
+    # Count replay effects against the sink's own no-crash result.
     append_baseline = run("append")
     append = run("append", crash_after_n)
     return {
