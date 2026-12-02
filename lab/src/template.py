@@ -295,7 +295,7 @@ def run_slot_hygiene_drill(
     wal_alert_threshold_bytes: int = 32768,
     noise_writes: int = 12,
 ) -> Dict[str, Any]:
-    """TODO 6: Simulate stopped connector -> WAL retention alert -> recovery via heartbeat & drop slot.
+    """Measure WAL lag during a connector pause and after recovery.
 
     Steps:
         1. Create SourceDatabase and replication slot "logix_cod_slot" at LSN 0.
@@ -316,6 +316,7 @@ def run_slot_hygiene_drill(
     db.emit_heartbeat(slot_name)
     lag_after_heartbeat = db.get_slot_lag_bytes(slot_name)
 
+    # Capture lag above while the slot exists. After dropping it, measure retained WAL.
     db.drop_replication_slot(slot_name)
     db.reclaim_wal()
     return {
