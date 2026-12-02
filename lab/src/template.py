@@ -335,11 +335,11 @@ def check_schema_evolution_backward(
     subject: str,
     candidate_schema: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """TODO 7: Validate `candidate_schema` against the latest registered schema under BACKWARD compatibility.
+    """Check a candidate against the latest schema using the lab's BACKWARD rules.
 
     BACKWARD rules (new consumer reading old producer data):
         - If no previous schema exists for `subject`: compatible=True, register and return.
-        - Adding a new field WITH a `"default"` key (or `required=False` with default): ALLOWED.
+        - Adding a field with a default or a field that is not required: ALLOWED.
         - Adding a new field WITHOUT `"default"` when `required=True`: BREAKING (reject).
         - Changing an existing field's `"type"`: BREAKING (reject).
         - If compatible, register via `registry.register_raw(subject, candidate_schema)`.
@@ -369,6 +369,7 @@ def check_schema_evolution_backward(
                     f"Field '{name}' changed type from {previous_field['type']} to {field['type']}"
                 )
 
+    # Rejected candidates leave the subject's latest version untouched.
     compatible = not breaking_fields
     return {
         "compatible": compatible,
