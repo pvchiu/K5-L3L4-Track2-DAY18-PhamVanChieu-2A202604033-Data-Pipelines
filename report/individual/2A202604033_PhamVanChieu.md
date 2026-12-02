@@ -74,7 +74,7 @@ Lượt append không crash làm mốc đối chứng vì append đã lưu từn
 
 Khi xem kết quả M3, tôi chú ý đến hai lượt append. Lượt không crash đã có 12 dòng vì sink lưu từng lần ghi. Sau crash và replay, số dòng tăng lên 16. So sánh hai lượt đó giúp tôi xác định replay làm tăng thêm 4 dòng.
 
-- **Codex hỗ trợ.** Hướng dẫn một số bước, sửa lỗi thụt lề, trực tiếp chỉnh code M1–M5 và hỗ trợ soạn một số phần báo cáo.
+- **Codex hỗ trợ.** Hướng dẫn một số bước, sửa lỗi thụt lề, đưa ra hướng chỉnh code M1–M5 và hỗ trợ soạn một số phần báo cáo.
 - **Tôi tự kiểm chứng.** Chạy FROZEN và nhận kết quả 17/17 tệp khớp. Sau đó tôi chạy và lưu log của 10 test core và 18 test biên/FROZEN, rồi chạy riêng hàm M3 để lấy số liệu cho bảng.
 
 ## 7. Tài liệu tham khảo
