@@ -55,14 +55,55 @@ def run_delete_visibility_drill(
     # 4. Update hop_shipment_id: IN_TRANSIT -> DELIVERY_FAILED -> COD_COLLECTED
     # 5. Hard-delete delete_shipment_id
     # 6. Compare extract_nightly_batch() vs. read_cdc_events("logix_m1_slot", include_tombstones=True)
-    _ = (seed_path, delete_shipment_id, hop_shipment_id)
+    if seed_path is None:
+        seed_path = RAW_DATA_DIR / "logix_shipments_seed.json"
+
+    shipments = json.loads(seed_path.read_text(encoding="utf-8"))
+
+    db = SourceDatabase()
+    db.create_replication_slot("logix_m1_slot", start_lsn=0)
+
+    for row in shipments:
+        db.insert_shipment(row)
+
+    db.update_shipment_status(hop_shipment_id, "IN_TRANSIT", 1764661000000)
+    db.update_shipment_status(hop_shipment_id, "DELIVERY_FAILED", 1764662000000)
+    db.update_shipment_status(hop_shipment_id, "COD_COLLECTED", 1764663000000)
+    db.hard_delete_shipment(delete_shipment_id, 1764664000000)
+
+    batch_rows = db.extract_nightly_batch(since_ts_ms=0)
+    batch_shipment_ids = [row["shipment_id"] for row in batch_rows]
+    batch_saw_intermediate_failed = any(
+        row["shipment_id"] == hop_shipment_id and row["status"] == "DELIVERY_FAILED"
+        for row in batch_rows
+    )
+
+    cdc_events = db.read_cdc_events(
+        "logix_m1_slot", include_tombstones=True, advance_slot=True
+    )
+    cdc_delete_events = []
+    tombstone_events = []
+    cdc_hop_statuses = []
+    for event in cdc_events:
+        shipment_id = event["key"]
+        value = event["value"]
+        if value is None:
+            if shipment_id == delete_shipment_id:
+                tombstone_events.append(event)
+            continue
+
+        if shipment_id == delete_shipment_id and value["op"] == "d":
+            cdc_delete_events.append(event)
+        if shipment_id == hop_shipment_id and value["after"] is not None:
+            cdc_hop_statuses.append(value["after"]["status"])
+
     return {
-        "batch_shipment_ids": [],
-        "batch_saw_delete": True,
-        "batch_saw_intermediate_failed": True,
-        "cdc_delete_events": [],
-        "tombstone_events": [],
-        "cdc_hop_statuses": [],
+        "batch_shipment_ids": batch_shipment_ids,
+        "batch_saw_delete": delete_shipment_id in batch_shipment_ids,
+        "batch_saw_intermediate_failed": batch_saw_intermediate_failed,
+        "cdc_delete_events": cdc_delete_events,
+        "tombstone_events": tombstone_events,
+        "cdc_hop_statuses": cdc_hop_statuses,
     }
 
 
@@ -83,9 +124,20 @@ def write_order_and_outbox_atomic(
     inserting the outbox record so the transaction rolls back BOTH writes.
     Return True on commit.
     """
-    # TODO 2: Replace placeholder with atomic transaction implementation.
-    _ = (db, order, event_id, event_type, fail_after_order)
-    return False
+    with db.transaction():
+        db.insert_shipment(order)
+        if fail_after_order:
+            raise RuntimeError("Simulated failure after inserting shipment")
+        db.insert_outbox_event(
+            {
+                "id": event_id,
+                "aggregatetype": "Shipment",
+                "aggregateid": order["shipment_id"],
+                "type": event_type,
+                "payload": order,
+            }
+        )
+    return True
 
 
 def route_outbox_event(
@@ -101,9 +153,16 @@ def route_outbox_event(
         - Kafka message value: parsed JSON dict from outbox_record["payload"]
         - Headers: {"event_id": outbox_record["id"], "event_type": outbox_record["type"]}
     """
-    # TODO 3: Replace placeholder with broker.produce(...) call using Outbox Event Router rules.
-    _ = (outbox_record, topic_prefix)
-    return broker.produce("placeholder.topic", key="placeholder", value=None)
+    payload = outbox_record["payload"]
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+
+    return broker.produce(
+        topic=f"{topic_prefix}.outbox.event.{outbox_record['aggregatetype']}",
+        key=str(outbox_record["aggregateid"]),
+        value=payload,
+        headers={"event_id": outbox_record["id"], "event_type": outbox_record["type"]},
+    )
 
 
 # =============================================================================
@@ -133,9 +192,33 @@ def consume_batch_with_sink(
            for every touched partition.
         6. Return number of processed messages.
     """
-    # TODO 4: Replace placeholder with at-least-once consumer loop.
-    _ = (broker, topic, group_id, sink, crash_after_n)
-    return 0
+    processed = 0
+    next_offsets = {}
+    write_shipment = sink.upsert_shipment if sink.mode == "merge" else sink.append_shipment
+
+    for msg in broker.poll_ordered_by_lsn(topic, group_id):
+        value = msg.value
+        if value is not None:
+            op = value["op"]
+            lsn = int(value["lsn"])
+            if op in ("c", "u", "r"):
+                after = value["after"]
+                write_shipment(
+                    after["shipment_id"], after["depot_id"],
+                    after["cod_amount_vnd"], after["status"], lsn,
+                )
+            elif op == "d" and sink.mode == "merge":
+                before = value.get("before") or {}
+                sink.delete_shipment(before.get("shipment_id", msg.key), lsn)
+
+        next_offsets[msg.partition] = max(next_offsets.get(msg.partition, 0), msg.offset + 1)
+        processed += 1
+        if processed == crash_after_n:
+            raise SimulatedCrashError(f"Simulated crash after {processed} messages")
+
+    for partition, next_offset in next_offsets.items():
+        broker.commit_offset(topic, group_id, partition, next_offset)
+    return processed
 
 
 def run_crash_and_replay_proof(
@@ -166,24 +249,46 @@ def run_crash_and_replay_proof(
         - append_baseline_sha256: str
         - replay_extra_rows: int (append_count - append_baseline_count)
     """
-    # TODO 5: Implement Golden Run vs. Merge Crash-Replay vs. Append Crash-Replay.
-    _ = (events_path, crash_after_n)
+    if events_path is None:
+        events_path = RAW_DATA_DIR / "logix_cod_events.jsonl"
+    events = [
+        json.loads(line)
+        for line in events_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    topic = "logix.public.cod_shipments"
+    group_id = "logix-cod-proof"
+
+    def run(mode: str, crash_at: Optional[int] = None) -> Dict[str, Any]:
+        broker = LocalKafkaBroker()
+        broker.create_topic(topic, num_partitions=6)
+        for event in events:
+            broker.produce(topic, key=event["key"], value=event["value"])
+
+        sink = CodSinkTable(mode=mode)
+        try:
+            consume_batch_with_sink(broker, topic, group_id, sink, crash_at)
+        except SimulatedCrashError:
+            consume_batch_with_sink(broker, topic, group_id, sink)
+
+        return {
+            "count": sink.row_count(),
+            "total_cod_vnd": sink.total_cod_vnd(),
+            "sha256": sink.sha256_checksum(),
+        }
+
+    golden = run("merge")
+    merge = run("merge", crash_after_n)
+    append_baseline = run("append")
+    append = run("append", crash_after_n)
     return {
-        "golden_count": 0,
-        "golden_total_cod_vnd": 0,
-        "golden_sha256": "",
-        "merge_count": 0,
-        "merge_total_cod_vnd": 0,
-        "merge_sha256": "",
-        "merge_matches_golden": False,
-        "append_count": 0,
-        "append_total_cod_vnd": 0,
-        "append_sha256": "",
-        "append_corrupted": False,
-        "append_baseline_count": 0,
-        "append_baseline_total_cod_vnd": 0,
-        "append_baseline_sha256": "",
-        "replay_extra_rows": 0,
+        **{f"golden_{key}": value for key, value in golden.items()},
+        **{f"merge_{key}": value for key, value in merge.items()},
+        **{f"append_baseline_{key}": value for key, value in append_baseline.items()},
+        **{f"append_{key}": value for key, value in append.items()},
+        "merge_matches_golden": merge == golden,
+        "append_corrupted": append != golden,
+        "replay_extra_rows": append["count"] - append_baseline["count"],
     }
 
 
@@ -203,13 +308,25 @@ def run_slot_hygiene_drill(
         4. Recovery A (Heartbeat): `resume_connector` -> `emit_heartbeat` -> measure `lag_after_heartbeat_bytes`.
         5. Recovery B (Long-term stop): `drop_replication_slot` -> `reclaim_wal` -> measure `retained_wal_after_drop_bytes`.
     """
-    # TODO 6: Replace placeholder with Slot Hygiene drill implementation.
-    _ = (wal_alert_threshold_bytes, noise_writes)
+    db = SourceDatabase()
+    slot_name = "logix_cod_slot"
+    db.create_replication_slot(slot_name, start_lsn=0)
+
+    db.pause_connector(slot_name)
+    db.write_noise_events(count=noise_writes, bytes_each=4096)
+    lag_while_paused = db.get_slot_lag_bytes(slot_name)
+
+    db.resume_connector(slot_name)
+    db.emit_heartbeat(slot_name)
+    lag_after_heartbeat = db.get_slot_lag_bytes(slot_name)
+
+    db.drop_replication_slot(slot_name)
+    db.reclaim_wal()
     return {
-        "lag_while_paused_bytes": 0,
-        "alert_triggered": False,
-        "lag_after_heartbeat_bytes": -1,
-        "retained_wal_after_drop_bytes": -1,
+        "lag_while_paused_bytes": lag_while_paused,
+        "alert_triggered": lag_while_paused > wal_alert_threshold_bytes,
+        "lag_after_heartbeat_bytes": lag_after_heartbeat,
+        "retained_wal_after_drop_bytes": db.total_retained_wal_bytes(),
     }
 
 
@@ -236,19 +353,37 @@ def check_schema_evolution_backward(
         - breaking_fields: List[str]
         - reasons: List[str]
     """
-    # TODO 7: Implement BACKWARD compatibility check.
-    _ = (registry, subject, candidate_schema)
+    previous_schema = registry.get_latest_schema(subject)
+    breaking_fields = []
+    reasons = []
+
+    if previous_schema is not None:
+        previous_fields = {field["name"]: field for field in previous_schema["fields"]}
+        for field in candidate_schema["fields"]:
+            name = field["name"]
+            previous_field = previous_fields.get(name)
+            if previous_field is None:
+                if field.get("required", False) and "default" not in field:
+                    breaking_fields.append(name)
+                    reasons.append(f"New required field '{name}' has no default")
+            elif field["type"] != previous_field["type"]:
+                breaking_fields.append(name)
+                reasons.append(
+                    f"Field '{name}' changed type from {previous_field['type']} to {field['type']}"
+                )
+
+    compatible = not breaking_fields
     return {
-        "compatible": False,
-        "registered_version": None,
-        "breaking_fields": [],
-        "reasons": ["Not implemented yet"],
+        "compatible": compatible,
+        "registered_version": registry.register_raw(subject, candidate_schema) if compatible else None,
+        "breaking_fields": breaking_fields,
+        "reasons": reasons,
     }
 
 
 def main() -> None:
-    """Smoke runner so the starter executes cleanly out of the box (Gate G7)."""
-    print("=== LAB 18 Smoke Run (Starter Template) ===")
+    """Run a smoke check for the five milestones."""
+    print("=== LAB 18 Smoke Run ===")
     m1 = run_delete_visibility_drill()
     print(f"[M1 Delete Visibility]  batch_saw_delete={m1['batch_saw_delete']} | tombstones={len(m1['tombstone_events'])}")
 
@@ -278,7 +413,6 @@ def main() -> None:
         reg = LocalSchemaRegistry(compatibility="BACKWARD")
         r1 = check_schema_evolution_backward(reg, schemas["subject"], schemas["v1_baseline"])
         print(f"[M5 Schema BACKWARD]    v1_compatible={r1['compatible']}")
-    print("Starter template ran cleanly without crashing. Now complete TODO 1-7!")
 
 
 if __name__ == "__main__":
