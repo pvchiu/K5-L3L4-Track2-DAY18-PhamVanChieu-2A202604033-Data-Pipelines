@@ -112,8 +112,7 @@ def write_order_and_outbox_atomic(
     event_type: str = "ShipmentCreated",
     fail_after_order: bool = False,
 ) -> bool:
-    """TODO 2: Insert order into `cod_shipments` and outbox record into `outbox_events`
-    inside ONE atomic SQLite transaction (`with db.transaction():`).
+    """Write the shipment and outbox event in one SQLite transaction.
 
     If `fail_after_order=True`, raise RuntimeError AFTER inserting the order and BEFORE
     inserting the outbox record so the transaction rolls back BOTH writes.
@@ -140,12 +139,12 @@ def route_outbox_event(
     outbox_record: Dict[str, Any],
     topic_prefix: str = "logix",
 ) -> KafkaMessage:
-    """TODO 3: Simulate Debezium Outbox Event Router SMT.
+    """Route an outbox record to its event topic.
 
     Routing rules:
         - Destination topic: f"{topic_prefix}.outbox.event.{outbox_record['aggregatetype']}"
         - Kafka message key: outbox_record["aggregateid"] (guarantees per-shipment partition ordering)
-        - Kafka message value: parsed JSON dict from outbox_record["payload"]
+        - Kafka message value: a dict, decoded if the stored payload is JSON text
         - Headers: {"event_id": outbox_record["id"], "event_type": outbox_record["type"]}
     """
     payload = outbox_record["payload"]
