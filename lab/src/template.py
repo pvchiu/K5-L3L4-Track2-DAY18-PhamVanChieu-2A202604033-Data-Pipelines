@@ -48,20 +48,15 @@ def run_delete_visibility_drill(
         - tombstone_events: List[Dict[str, Any]]  (events with key == delete_shipment_id and value is None)
         - cdc_hop_statuses: List[str]  (ordered statuses captured in WAL for hop_shipment_id)
     """
-    # TODO 1: Implement Milestone 1 using SourceDatabase:
-    # 1. Load seed shipments from seed_path (default: RAW_DATA_DIR / "logix_shipments_seed.json")
-    # 2. Create replication slot "logix_m1_slot" at start_lsn=0
-    # 3. Insert all seed shipments
-    # 4. Update hop_shipment_id: IN_TRANSIT -> DELIVERY_FAILED -> COD_COLLECTED
-    # 5. Hard-delete delete_shipment_id
-    # 6. Compare extract_nightly_batch() vs. read_cdc_events("logix_m1_slot", include_tombstones=True)
     if seed_path is None:
         seed_path = RAW_DATA_DIR / "logix_shipments_seed.json"
 
     shipments = json.loads(seed_path.read_text(encoding="utf-8"))
 
     db = SourceDatabase()
-    db.create_replication_slot("logix_m1_slot", start_lsn=0)
+    slot_name = "logix_m1_slot"
+    # Include seed inserts so CDC captures the full shipment history.
+    db.create_replication_slot(slot_name, start_lsn=0)
 
     for row in shipments:
         db.insert_shipment(row)
@@ -79,7 +74,7 @@ def run_delete_visibility_drill(
     )
 
     cdc_events = db.read_cdc_events(
-        "logix_m1_slot", include_tombstones=True, advance_slot=True
+        slot_name, include_tombstones=True, advance_slot=True
     )
     cdc_delete_events = []
     tombstone_events = []
