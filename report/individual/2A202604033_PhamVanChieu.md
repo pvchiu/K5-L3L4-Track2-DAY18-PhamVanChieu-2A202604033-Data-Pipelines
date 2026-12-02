@@ -8,7 +8,7 @@
 | MSSV | 2A202604033 |
 | Lớp | L3-Track2-H202 |
 | Repo bài nộp | [Repo cá nhân](https://github.com/pvchiu/K5-L3L4-Track2-DAY18-PhamVanChieu-2A202604033-Data-Pipelines) |
-| Commit chứa code và log | `cb7280fc7c05280a28486067015ee82a5c82aa6e` |
+| Commit code mới nhất | `4db2a54793af0563b4d2e7ebb0432789c1129539` |
 | Môi trường | Windows PowerShell, Python 3.14.6, pytest 8.4.2 |
 
 ## 2. Tóm tắt cách làm
@@ -21,7 +21,7 @@ Dẫn chứng gồm [code](../../lab/src/template.py), [log core](../../lab/resu
 
 ### Đối chiếu từng milestone
 
-Code của năm milestone và hai log được lưu chung trong [commit `cb7280f`](https://github.com/pvchiu/K5-L3L4-Track2-DAY18-PhamVanChieu-2A202604033-Data-Pipelines/commit/cb7280fc7c05280a28486067015ee82a5c82aa6e). Bảng dưới đây ghi các hàm và lệnh kiểm tra tương ứng, chạy từ thư mục gốc của repo.
+Hai log được lưu trong [commit `cb7280f`](https://github.com/pvchiu/K5-L3L4-Track2-DAY18-PhamVanChieu-2A202604033-Data-Pipelines/commit/cb7280fc7c05280a28486067015ee82a5c82aa6e). Sau năm commit bổ sung, lần kiểm tra lại tại [commit `4db2a54`](https://github.com/pvchiu/K5-L3L4-Track2-DAY18-PhamVanChieu-2A202604033-Data-Pipelines/commit/4db2a54793af0563b4d2e7ebb0432789c1129539) đạt FROZEN 17/17 và 33 test. Các lệnh trong bảng chạy từ thư mục gốc của repo.
 
 | Milestone | Hàm trong `lab/src/template.py` | Lệnh kiểm tra riêng |
 |---|---|---|
@@ -74,7 +74,7 @@ Lượt append không crash làm mốc đối chứng vì append đã lưu từn
 
 Khi xem kết quả M3, tôi chú ý đến hai lượt append. Lượt không crash đã có 12 dòng vì sink lưu từng lần ghi. Sau crash và replay, số dòng tăng lên 16. So sánh hai lượt đó giúp tôi xác định replay làm tăng thêm 4 dòng.
 
-- **Codex hỗ trợ.** Hướng dẫn từng bước, sửa lỗi thụt lề, trực tiếp chỉnh code M1–M5 và hỗ trợ soạn bản nháp báo cáo.
+- **Codex hỗ trợ.** Hướng dẫn một số bước, sửa lỗi thụt lề, trực tiếp chỉnh code M1–M5 và hỗ trợ soạn một số phần báo cáo.
 - **Tôi tự kiểm chứng.** Chạy FROZEN và nhận kết quả 17/17 tệp khớp. Sau đó tôi chạy và lưu log của 10 test core và 18 test biên/FROZEN, rồi chạy riêng hàm M3 để lấy số liệu cho bảng.
 
 ## 7. Tài liệu tham khảo
